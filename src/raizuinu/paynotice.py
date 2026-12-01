@@ -534,6 +534,7 @@ class PaymentNoticeRunner:
         self._root = config.resolve_path(config.state_dir)
         self._posts = 0
         self._owned: list[str] = []   # 承認ルームでの自分の投稿ID（状態の owned と同じリスト）
+        self._greeted: dict[str, str] = {}   # ルーム → 最後に投稿した日（状態の greeted と同じ辞書。挨拶は日に1度）
         self._owned_room = 0
 
     # --- 公開API ---
@@ -720,6 +721,7 @@ class PaymentNoticeRunner:
                                        message_id=str(message.get("message_id")), filename=name,
                                        submitted=sent, period=period, data=data, store=store)
         self._owned, self._owned_room = state.setdefault("owned", []), route.approval_room
+        self._greeted = state.setdefault("greeted", {})
         notice = self._create(route, contract, cstate, period, self._now())
         self._save(route, state)
         return notice
@@ -733,6 +735,7 @@ class PaymentNoticeRunner:
         if period in cstate["notices"]:
             raise NoticeError(f"{period_label(period)}分は既に作成済みです")
         self._owned, self._owned_room = state.setdefault("owned", []), route.approval_room
+        self._greeted = state.setdefault("greeted", {})
         notice = self._create(route, contract, cstate, period, self._now())
         self._save(route, state)
         return notice
@@ -793,6 +796,7 @@ class PaymentNoticeRunner:
         before = json.dumps(state, sort_keys=True, ensure_ascii=False)
         self._posts = 0
         self._owned = state.setdefault("owned", [])
+        self._greeted = state.setdefault("greeted", {})
         self._owned_room = route.approval_room
         for contract in self.contracts():
             cstate = self._cstate(state, contract)
@@ -1221,20 +1225,33 @@ class PaymentNoticeRunner:
 
     # --- 3. 承認 ---
 
-    def _greeting(self) -> str:
-        """年始の最初の営業日（1月の発行処理の日）に送る通知の頭に置く、新年の挨拶の行。ほかの日は空。
+    def _greeting(self, room_id: int) -> str:
+        """通知の頭（宛先の次の行）に置く挨拶の行。そのルームで、その日の最初の投稿のときだけ。ほかは空。
 
-        指示（2026-12-01）: 1/4 の発行処理の通知には「明けましておめでとうございます。今年もよろしくお願いします。」と入れる。
-        翌年以降も同じ。日付は 1/4 と決め打ちせず、その年の最初の営業日（`Calendar.first_business_day`。休業日の設定に従う）
-        ——発行処理が動く日と必ず同じ日になる。入れるのは、その日に出す承認依頼（第1版）・交付・振込の依頼の1通目だけ
-        （同じ日の作り直しや証憑の添付では繰り返さない）。`new_year_greeting` を空にすれば入れない。
+        指示（2026-12-01）: 普段の通知にも「お疲れ様です。」を入れる。ただし毎回ではなく、**その日の一番最初のチャットだけ**。
+        承認依頼・交付・振込の依頼のすべてで、その日に1番目の場合のみ。
+        - 「1番目」は**ルームごと**に数える（承認依頼は承認のルーム、交付は委託先のルーム、振込の依頼は支払依頼のルームで、
+          読む人が違う）。支払通知書の処理がそのルームに何かを投稿したら、その日はもう入れない（`_mark_posted`。
+          受付の返信・直した旨の返事・証憑の添付も1通に数える）。同じ日の作り直しや催促の2通目には繰り返さない。
+        - 年始の最初の営業日（1月の発行処理の日。`Calendar.first_business_day`。2027年は 1/4）は、代わりに
+          `new_year_greeting`「明けましておめでとうございます。今年もよろしくお願いします。」（翌年以降も同じ）。
+        - 入れるのは承認依頼・承認待ちの催促・交付・振込の依頼の1通目。`daily_greeting`／`new_year_greeting` を空にすれば入れない。
         """
-        text = str(self._settings().get("new_year_greeting") or "").strip()
         today = self._now().date()
-        return text + "\n" if text and today == self._calendar.first_business_day(today.year) else ""
+        if not room_id or self._greeted.get(str(int(room_id))) == today.isoformat():
+            return ""
+        settings = self._settings()
+        key = "new_year_greeting" if today == self._calendar.first_business_day(today.year) else "daily_greeting"
+        text = str(settings.get(key) or "").strip()
+        return text + "\n" if text else ""
+
+    def _mark_posted(self, room_id: int) -> None:
+        """そのルームに今日投稿したことを控える（挨拶は、その日の最初の1通だけ）。"""
+        if room_id:
+            self._greeted[str(int(room_id))] = self._now().date().isoformat()
 
     def _request_approval(self, route: Route, contract: dict, cstate: dict, notice: dict, pdf: bytes) -> None:
-        greeting = self._greeting() if int(notice.get("version") or 1) == 1 else ""
+        greeting = self._greeting(route.approval_room)
         text = self._heads(route) + "\n" + greeting + "\n".join(self._request_lines(route, contract, cstate, notice))
         mid = self._send(route.approval_room, text)
         ids = [mid] if mid else []
@@ -1561,6 +1578,7 @@ class PaymentNoticeRunner:
             file_id = self._chatwork.upload_file(room_id, notice["filename"], pdf,
                                                  message=self._delivery_text(route, contract, notice, target))
             self._posts += 1
+            self._mark_posted(room_id)
             if int(route.payment_room or 0) == room_id:
                 self._wait_posted(room_id, file_id)  # 続く振込の依頼より先に並ぶように
         except Exception as exc:
@@ -1604,7 +1622,7 @@ class PaymentNoticeRunner:
         if others:
             breakdown += f"、立替経費など{len(others)}件 {yen(notice['total'] - fee)}"
         payment = date.fromisoformat(notice["payment_date"])
-        return head + self._greeting() + "\n".join([
+        return head + self._greeting(int(target.get("room_id") or 0)) + "\n".join([
             f"{route.banner}{period_label(notice['period'])}分の支払通知書をお送りします。",
             f"お支払金額の合計は{yen(notice['total'])}（{breakdown}）、お支払予定日は{jp_date(payment)}です。",
             "内容に誤りがありましたら、受領後7日以内にこのチャットでお知らせください。"
@@ -1695,6 +1713,7 @@ class PaymentNoticeRunner:
         """
         file_id = str(self._chatwork.upload_file(int(room_id), filename, data, message=message) or "")
         self._posts += 1
+        self._mark_posted(int(room_id))
         self._wait_posted(int(room_id), file_id)
         return file_id
 
@@ -1749,7 +1768,7 @@ class PaymentNoticeRunner:
         if evidence_count:
             attached += f"（この投稿）と、承認済みの証憑{evidence_count}点（続けて投稿します）"
         lines.append(attached)
-        return (heads + "\n" if heads else "") + self._greeting() + "\n".join(lines)
+        return (heads + "\n" if heads else "") + self._greeting(route.payment_room) + "\n".join(lines)
 
     def _evidence_files(self, cstate: dict, notice: dict) -> list[tuple[str, dict]]:
         """承認された版に載っている証憑のファイル（1つの画像に複数の領収書があれば、まとめて1点）。"""
@@ -1813,6 +1832,7 @@ class PaymentNoticeRunner:
                 link = message_url(route.approval_room, notice["request_ids"][0]) if notice.get("request_ids") else ""
                 text = "\n".join(x for x in [
                     self._heads(route),
+                    self._greeting(route.approval_room).strip(),
                     f"{route.banner}【承認待ち】{contract.get('payee', '')}様 {period_label(notice['period'])}分の支払通知書"
                     f"（第{notice['version']}版）の承認をお願いします。",
                     urgency,
@@ -1967,6 +1987,7 @@ class PaymentNoticeRunner:
             print("[warn] 支払通知書の投稿に失敗: " + traceback.format_exc(), flush=True)
             return ""
         self._posts += 1
+        self._mark_posted(int(room_id))
         if mid and int(room_id) == int(self._owned_room or 0):
             self._owned.append(mid)
         return mid
