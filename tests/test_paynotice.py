@@ -1211,9 +1211,9 @@ def with_daily_greeting(env):
     settings["daily_greeting"] = settings["saved_daily_greeting"]
 
 
-def test_the_first_notice_of_the_day_in_each_room_opens_with_a_greeting(env):
+def test_the_first_notice_of_the_day_opens_with_a_greeting_once_for_all_rooms(env):
     # 指示（2026-12-01）: 普段の通知にも「お疲れ様です。」を入れる。その日の一番最初のチャットだけ。
-    # 承認依頼・交付・振込の依頼のすべてで、その日に1番目の場合のみ
+    # 承認依頼・交付・振込の依頼の全体で、その日1回だけ（ルームごとではない）
     with_payment_request(env)
     with_daily_greeting(env)
     request = two_receipts(env)
@@ -1223,11 +1223,11 @@ def test_the_first_notice_of_the_day_in_each_room_opens_with_a_greeting(env):
     env.clock.now = at(12, 1, 10, 14)
     env.runner.run_once()
     delivered = next(u[3] for u in env.cw.uploads if u[0] == PAYEE_ROOM)
-    assert delivered.startswith(f"[To:{MIYAZAKI}]宮﨑さん\n{DAILY}\n2026年11月分の支払通知書をお送りします。")
+    assert delivered.startswith(f"[To:{MIYAZAKI}]宮﨑さん\n2026年11月分の支払通知書をお送りします。")   # 同じ日の2通目以降
     payment = [u[3] for u in env.cw.uploads if u[0] == PAYMENT_ROOM]
-    assert payment[0].startswith(f"[To:{SAKATA}]坂田さん [To:{ITO}]伊藤さん [To:{IWANAGA}]岩永さん\n{DAILY}\n【振込のお願い】")
-    assert all(DAILY not in text for text in payment[1:])                # 続く証憑の添付には入れない
-    assert DAILY not in env.cw.posts(APPROVAL_ROOM)[-1]                  # 同じ日の、承認へのお礼にも入れない
+    assert payment[0].startswith(f"[To:{SAKATA}]坂田さん [To:{ITO}]伊藤さん [To:{IWANAGA}]岩永さん\n【振込のお願い】")
+    posted = env.cw.posts(APPROVAL_ROOM) + [u[3] for u in env.cw.uploads]
+    assert sum(DAILY in text for text in posted) == 1                    # その日、全体で1回だけ
 
 
 def test_a_second_notice_on_the_same_day_carries_no_greeting(env):
@@ -1241,33 +1241,61 @@ def test_a_second_notice_on_the_same_day_carries_no_greeting(env):
     assert again and all(DAILY not in p for p in again)                  # 同じ日の作り直し
 
 
-def test_the_morning_chase_greets_once_and_delivery_after_a_receipt_reply_does_not(env):
+def test_the_morning_chase_takes_the_greeting_of_the_day(env):
+    with_payment_request(env)
     with_daily_greeting(env)
     request = december(env)
     env.clock.now = at(12, 2, 9, 0)
     env.runner.run_once()
     chase = env.cw.posts(APPROVAL_ROOM)[-1]
     assert chase.startswith(f"[To:{ADACHI}]足立さん [To:{SAKATA}]坂田さん [To:{IWANAGA}]岩永さん\n{DAILY}\n【承認待ち】")
-    # 同じ日に、委託先のルームへ受付の返信を出した後の交付は「その日の1番目」ではない
-    submit(env, names=("IMG_0002.jpg",), when=at(12, 2, 9, 30), amount=500)
-    env.clock.now = at(12, 2, 9, 35)
-    env.runner.run_once()
     env.cw.reply(APPROVAL_ROOM, SAKATA, request, "承認")
     env.clock.now = at(12, 2, 10, 0)
     env.runner.run_once()
-    delivered = next(u[3] for u in env.cw.uploads if u[0] == PAYEE_ROOM)
-    assert DAILY not in delivered and delivered.startswith(f"[To:{MIYAZAKI}]宮﨑さん\n2026年11月分の支払通知書をお送りします。")
+    later = [u[3] for u in env.cw.uploads if u[0] in (PAYEE_ROOM, PAYMENT_ROOM)]
+    assert later and all(DAILY not in text for text in later)            # 同じ日の交付・振込の依頼には入れない
+
+
+def test_a_receipt_reply_does_not_use_up_the_greeting(env):
+    # 受付の返信は挨拶を入れる通知ではないので、数えない（発行処理の巡回では、受付の返信が承認依頼より先に出る）
+    with_daily_greeting(env)
+    submit(env, when=at(11, 30, 22))
+    env.clock.now = at(12, 1, 9, 0)
+    env.runner.run_once()
+    assert DAILY not in env.cw.posts(PAYEE_ROOM)[0] and "領収書を受け付けました" in env.cw.posts(PAYEE_ROOM)[0]
+    assert env.cw.posts(APPROVAL_ROOM)[0].split("\n")[1] == DAILY
 
 
 def test_the_greeting_comes_back_the_next_day(env):
+    with_payment_request(env)
     with_daily_greeting(env)
     request = december(env)
     env.cw.reply(APPROVAL_ROOM, SAKATA, request, "承認")
-    env.clock.now = at(12, 2, 10, 0)                                      # 翌日の承認 → 委託先のルームではその日の1通目
+    env.clock.now = at(12, 2, 10, 0)                                      # 翌日の承認 → 交付がその日の最初の通知
     env.runner.run_once()
     delivered = next(u[3] for u in env.cw.uploads if u[0] == PAYEE_ROOM)
     assert delivered.startswith(f"[To:{MIYAZAKI}]宮﨑さん\n{DAILY}\n")
-    assert state_of_all(env)["greeted"][str(PAYEE_ROOM)] == "2026-12-02"
+    assert all(DAILY not in u[3] for u in env.cw.uploads if u[0] == PAYMENT_ROOM)   # 続く振込の依頼には入れない
+    assert state_of_all(env)["greeted"] == {"last": "2026-12-02"}
+
+
+def test_a_failed_post_does_not_use_up_the_greeting(env):
+    with_daily_greeting(env)
+    request = december(env)
+    env.cw.reply(APPROVAL_ROOM, SAKATA, request, "承認")
+    env.clock.now = at(12, 2, 10, 0)
+    real = env.cw.upload_file
+
+    def broken(room_id, filename, data, message=""):
+        raise RuntimeError("upload failed")
+
+    env.cw.upload_file = broken
+    env.runner.run_once()
+    env.cw.upload_file = real
+    env.clock.now = at(12, 2, 10, 5)
+    env.runner.run_once()
+    delivered = next(u[3] for u in env.cw.uploads if u[0] == PAYEE_ROOM)
+    assert delivered.startswith(f"[To:{MIYAZAKI}]宮﨑さん\n{DAILY}\n")
 
 
 # --- 新年の挨拶 ---
@@ -1295,11 +1323,8 @@ def test_the_first_notices_of_the_year_open_with_new_year_greetings(env):
     env.cw.reply(APPROVAL_ROOM, SAKATA, request, "承認")
     env.clock.now = at(1, 4, 10, 0, year=2027)
     env.runner.run_once()
-    delivered = next(u[3] for u in env.cw.uploads if u[0] == PAYEE_ROOM)
-    assert delivered.startswith(f"[To:{MIYAZAKI}]宮﨑さん\n{GREETING}\n2026年12月分の支払通知書をお送りします。")
-    payment = [u[3] for u in env.cw.uploads if u[0] == PAYMENT_ROOM]
-    assert payment[0].startswith(f"[To:{SAKATA}]坂田さん [To:{ITO}]伊藤さん [To:{IWANAGA}]岩永さん\n{GREETING}\n【振込のお願い】")
-    assert GREETING not in payment[1]                                   # 続く証憑の添付には繰り返さない
+    later = [u[3] for u in env.cw.uploads if u[0] in (PAYEE_ROOM, PAYMENT_ROOM)]
+    assert len(later) >= 2 and all(GREETING not in text for text in later)   # 挨拶は全体でその日1回（承認依頼で済み）
 
 
 def test_the_greeting_is_only_for_the_first_business_day_of_the_year(env):
