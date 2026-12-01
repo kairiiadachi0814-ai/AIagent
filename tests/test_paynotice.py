@@ -193,6 +193,8 @@ def env(tmp_path):
     config.data["state_dir"] = str(tmp_path / "state")
     config.data["audit_log_dir"] = str(tmp_path / "audit")
     config.data["payment_notice"]["live"] = True
+    # 読み取りテストの役（本番の設定では空。テストの間だけ足立さんを置いていた）
+    config.data["payment_notice"]["contracts"][0]["test_submitter_account_ids"] = [ADACHI]
     # 振込の依頼は、それを確かめるテストでだけ有効にする（`with_payment_request`）
     config.data["payment_notice"]["saved_payment_request"] = config.data["payment_notice"]["payment_request"]
     config.data["payment_notice"]["payment_request"] = {}
@@ -1310,7 +1312,9 @@ def test_the_settings_follow_the_contract():
     config = Config.load()
     settings = config.payment_notice
     contract = settings["contracts"][0]
-    assert settings["live"] is False                      # 本番への切替は管理者の了承を得てから
+    assert settings["live"] is True                       # 2026-12-01、足立さんの指示で本番へ切替（初回は11月分）
+    assert contract["test_submitter_account_ids"] == []   # 読み取りテストは終了。残すと、その人の添付を読んでしまう
+    assert contract["first_period"] == "2026-11"
     assert settings["approval_room_id"] == APPROVAL_ROOM
     assert [a["account_id"] for a in settings["approvers"]] == [ADACHI, SAKATA, IWANAGA]
     assert settings["issue_within_business_days"] == 5    # 契約6条2項

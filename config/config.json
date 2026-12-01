@@ -243,7 +243,8 @@
   "payment_notice": {
     "_note": "支払通知書の月次発行（指示 2026-11-20）。業務委託先が専用ルームに送った領収書の画像を読み取り、翌月の第1営業日にスプレッドシートのひな形タブを複製して支払通知書を作り、PDFにして approval_room_id で承認を求める。approvers のうち1名の「承認」を得たら、その版のPDFをそのまま委託先のルームへ交付する（期限は締日の翌日から issue_within_business_days 営業日）。live が false の間は本番を動かさず、リハーサル（承認依頼も交付も管理者ルーム）だけが動く。委託先のルームは allowed_room_ids に入れない",
     "enabled": true,
-    "live": false,
+    "live": true,
+    "_live_note": "2026-12-01、足立さんの指示で本番へ切替（初回は2026年11月分）。false に戻すと本番の受付・作成・承認・交付が止まり、リハーサルだけになる",
     "approval_room_id": 384793683,
     "approvers": [
       { "account_id": 6945415, "name": "足立" },
@@ -274,7 +275,7 @@
         "room_id": 453639844,
         "account_id": 8923331,
         "_test_submitter_note": "読み取りテストの間だけ置く。ここに書いたアカウントがこのルームに上げた画像・PDFは、読んだ結果を返信するだけで、控えにも支払通知書にも載せない（本番の受付は account_id の本人が上げた分だけ）。テストが済んだら空にする",
-        "test_submitter_account_ids": [6945415],
+        "test_submitter_account_ids": [],
         "spreadsheet_id": "1Bwx-IjQD-HzBwat-pHHn347dxs-W4c0RTZFvTVkY0mc",
         "template_sheet": "2026年10月(源泉なし)",
         "sheet_title": "{year}年{month}月(源泉なし)",
