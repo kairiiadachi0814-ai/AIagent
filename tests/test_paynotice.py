@@ -1315,6 +1315,15 @@ def test_the_settings_follow_the_contract():
     assert settings["live"] is True                       # 2026-12-01、足立さんの指示で本番へ切替（初回は11月分）
     assert contract["test_submitter_account_ids"] == []   # 読み取りテストは終了。残すと、その人の添付を読んでしまう
     assert contract["first_period"] == "2026-11"
+    # 年末年始の休業は 12/30〜1/3（指示 2026-12-01）。12月分の作成は 1/4（月）、交付期限は 1/8（金）
+    from raizuinu.letterpack import load_holidays
+
+    assert settings["closed_days"] == ["2026-12-30/2027-01-03"]
+    calendar = Calendar(load_holidays(config)[0], settings["closed_days"])
+    assert [d for d in range(28, 32) if calendar.is_business_day(date(2026, 12, d))] == [28, 29]
+    assert [d for d in range(1, 6) if calendar.is_business_day(date(2027, 1, d))] == [4, 5]
+    assert calendar.nth_after(date(2026, 12, 31), 5) == date(2027, 1, 8)
+    assert calendar.on_or_before(date(2027, 1, 15)) == date(2027, 1, 15)
     assert settings["approval_room_id"] == APPROVAL_ROOM
     assert [a["account_id"] for a in settings["approvers"]] == [ADACHI, SAKATA, IWANAGA]
     assert settings["issue_within_business_days"] == 5    # 契約6条2項
