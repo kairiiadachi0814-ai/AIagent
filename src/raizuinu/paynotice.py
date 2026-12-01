@@ -139,6 +139,13 @@ class Calendar:
             return -sum(1 for d in _days(deadline + timedelta(days=1), today) if self.is_business_day(d))
         return sum(1 for d in _days(today, deadline) if self.is_business_day(d))
 
+    def first_business_day(self, year: int) -> date:
+        """その年の最初の営業日（年末年始の休業明け。2027年は 1/4）。"""
+        day = date(year, 1, 1)
+        while not self.is_business_day(day):
+            day += timedelta(days=1)
+        return day
+
     def on_or_before(self, day: date) -> date:
         """その日が休業日なら前の営業日（支払日が金融機関の休業日のとき。契約6条3項）。"""
         while day.weekday() >= 5 or day.isoformat() in self._off:
@@ -1214,8 +1221,21 @@ class PaymentNoticeRunner:
 
     # --- 3. 承認 ---
 
+    def _greeting(self) -> str:
+        """年始の最初の営業日（1月の発行処理の日）に送る通知の頭に置く、新年の挨拶の行。ほかの日は空。
+
+        指示（2026-12-01）: 1/4 の発行処理の通知には「明けましておめでとうございます。今年もよろしくお願いします。」と入れる。
+        翌年以降も同じ。日付は 1/4 と決め打ちせず、その年の最初の営業日（`Calendar.first_business_day`。休業日の設定に従う）
+        ——発行処理が動く日と必ず同じ日になる。入れるのは、その日に出す承認依頼（第1版）・交付・振込の依頼の1通目だけ
+        （同じ日の作り直しや証憑の添付では繰り返さない）。`new_year_greeting` を空にすれば入れない。
+        """
+        text = str(self._settings().get("new_year_greeting") or "").strip()
+        today = self._now().date()
+        return text + "\n" if text and today == self._calendar.first_business_day(today.year) else ""
+
     def _request_approval(self, route: Route, contract: dict, cstate: dict, notice: dict, pdf: bytes) -> None:
-        text = self._heads(route) + "\n" + "\n".join(self._request_lines(route, contract, cstate, notice))
+        greeting = self._greeting() if int(notice.get("version") or 1) == 1 else ""
+        text = self._heads(route) + "\n" + greeting + "\n".join(self._request_lines(route, contract, cstate, notice))
         mid = self._send(route.approval_room, text)
         ids = [mid] if mid else []
         try:
@@ -1584,7 +1604,7 @@ class PaymentNoticeRunner:
         if others:
             breakdown += f"、立替経費など{len(others)}件 {yen(notice['total'] - fee)}"
         payment = date.fromisoformat(notice["payment_date"])
-        return head + "\n".join([
+        return head + self._greeting() + "\n".join([
             f"{route.banner}{period_label(notice['period'])}分の支払通知書をお送りします。",
             f"お支払金額の合計は{yen(notice['total'])}（{breakdown}）、お支払予定日は{jp_date(payment)}です。",
             "内容に誤りがありましたら、受領後7日以内にこのチャットでお知らせください。"
@@ -1729,7 +1749,7 @@ class PaymentNoticeRunner:
         if evidence_count:
             attached += f"（この投稿）と、承認済みの証憑{evidence_count}点（続けて投稿します）"
         lines.append(attached)
-        return (heads + "\n" if heads else "") + "\n".join(lines)
+        return (heads + "\n" if heads else "") + self._greeting() + "\n".join(lines)
 
     def _evidence_files(self, cstate: dict, notice: dict) -> list[tuple[str, dict]]:
         """承認された版に載っている証憑のファイル（1つの画像に複数の領収書があれば、まとめて1点）。"""

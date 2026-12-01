@@ -333,6 +333,8 @@ _DEFAULTS: dict[str, Any] = {
         "issue_within_business_days": 5,
         # 祝日のほかに営業日から外す日（"2026-12-29/2027-01-03" のように範囲でも書ける）
         "closed_days": [],
+        # 年始の最初の営業日に送る通知（承認依頼・交付・振込の依頼）の頭に置く挨拶。空なら入れない
+        "new_year_greeting": "",
         "max_read_attempts": 3,
         "max_tokens": 4000,
         # 契約ごとの設定（id・payee・room_id・account_id・spreadsheet_id・template_sheet・fee など）。

@@ -1194,6 +1194,71 @@ def test_the_payment_request_alone_can_be_tried_in_the_rehearsal(env, tmp_path):
         env.runner.rehearse_payment("2026-09")                                      # リハーサルの無い月
 
 
+# --- 新年の挨拶 ---
+
+GREETING = "明けましておめでとうございます。今年もよろしくお願いします。"
+
+
+def new_year(env):
+    """12月分の証憑を1件受け付け、年始の最初の営業日（2027-01-04）の朝に支払通知書を作らせる。→ 承認依頼の投稿ID"""
+    submit(env, when=at(12, 20, 10))
+    env.clock.now = at(12, 21, 9, 0)
+    env.runner.run_once()
+    env.clock.now = at(1, 4, 9, 0, year=2027)
+    env.runner.run_once()
+    return state_of(env)["notices"]["2026-12"]["request_ids"][0]
+
+
+def test_the_first_notices_of_the_year_open_with_new_year_greetings(env):
+    # 指示（2026-12-01）: 1/4 の発行処理の通知には新年の挨拶を入れる。翌年以降も同じ
+    with_payment_request(env)
+    request = new_year(env)
+    asked = next(p for p in env.cw.posts(APPROVAL_ROOM) if "2026年12月分" in p)
+    assert asked.startswith(f"[To:{ADACHI}]足立さん [To:{SAKATA}]坂田さん [To:{IWANAGA}]岩永さん\n{GREETING}\n"
+                            "【承認のお願い】宮﨑 大樹様 2026年12月分 支払通知書（第1版）")
+    env.cw.reply(APPROVAL_ROOM, SAKATA, request, "承認")
+    env.clock.now = at(1, 4, 10, 0, year=2027)
+    env.runner.run_once()
+    delivered = next(u[3] for u in env.cw.uploads if u[0] == PAYEE_ROOM)
+    assert delivered.startswith(f"[To:{MIYAZAKI}]宮﨑さん\n{GREETING}\n2026年12月分の支払通知書をお送りします。")
+    payment = [u[3] for u in env.cw.uploads if u[0] == PAYMENT_ROOM]
+    assert payment[0].startswith(f"[To:{SAKATA}]坂田さん [To:{ITO}]伊藤さん [To:{IWANAGA}]岩永さん\n{GREETING}\n【振込のお願い】")
+    assert GREETING not in payment[1]                                   # 続く証憑の添付には繰り返さない
+
+
+def test_the_greeting_is_only_for_the_first_business_day_of_the_year(env):
+    with_payment_request(env)
+    request = new_year(env)
+    env.cw.reply(APPROVAL_ROOM, SAKATA, request, "承認")
+    env.clock.now = at(1, 5, 10, 0, year=2027)                          # 承認が翌日なら、交付と振込の依頼は普段どおり
+    env.runner.run_once()
+    assert all(GREETING not in u[3] for u in env.cw.uploads if u[0] in (PAYEE_ROOM, PAYMENT_ROOM))
+
+
+def test_a_remade_version_on_the_same_day_does_not_repeat_the_greeting(env):
+    request = new_year(env)
+    env.model.replies.append({"intent": "revise", "ops": [op("set_fee_amount", amount=150000)], "question": ""})
+    env.cw.reply(APPROVAL_ROOM, ADACHI, request, "①を15万円に変更して")
+    env.clock.now = at(1, 4, 11, 0, year=2027)
+    env.runner.run_once()
+    again = [p for p in env.cw.posts(APPROVAL_ROOM) if "支払通知書（第2版）" in p]
+    assert again and all(GREETING not in p for p in again)
+
+
+def test_ordinary_months_and_an_empty_setting_carry_no_greeting(env):
+    december(env)
+    assert GREETING not in env.cw.posts(APPROVAL_ROOM)[0]               # 12/1 の発行
+    assert Calendar(HOLIDAYS).first_business_day(2027) == date(2027, 1, 4)
+    assert Calendar(HOLIDAYS, ["2027-01-04"]).first_business_day(2027) == date(2027, 1, 5)   # 休業日の設定に従う
+
+
+def test_the_greeting_can_be_switched_off(env):
+    env.config.data["payment_notice"]["new_year_greeting"] = ""
+    new_year(env)
+    asked = next(p for p in env.cw.posts(APPROVAL_ROOM) if "2026年12月分" in p)
+    assert "明けまして" not in asked and "【承認のお願い】" in asked
+
+
 # --- 承認待ちの催促 ---
 
 
@@ -1319,6 +1384,7 @@ def test_the_settings_follow_the_contract():
     from raizuinu.letterpack import load_holidays
 
     assert settings["closed_days"] == ["2026-12-30/2027-01-03"]
+    assert settings["new_year_greeting"] == "明けましておめでとうございます。今年もよろしくお願いします。"
     calendar = Calendar(load_holidays(config)[0], settings["closed_days"])
     assert [d for d in range(28, 32) if calendar.is_business_day(date(2026, 12, d))] == [28, 29]
     assert [d for d in range(1, 6) if calendar.is_business_day(date(2027, 1, d))] == [4, 5]
