@@ -366,6 +366,81 @@ def test_a_reply_seen_on_the_server_and_in_the_room_is_checked_once(env):
     assert sum(kind == "check" for kind, _ in env.model.calls) == 1
 
 
+def sent_by_mori(env, subject, to, refs="", body="お世話になっております。\n別添のとおり送付します。", cc="", at=None):
+    return env.server.put("森", "sent", build(sender="ymori@rakutenken.co.jp", to=to, cc=cc, subject=subject, body=body,
+                                             message_id=f"<s{env.server.next_uid}@rakutenken>", refs=refs),
+                          at or datetime(2026, 11, 19, 11, 0, tzinfo=JST))
+
+
+@pytest.mark.parametrize("subject", ["Re: FW: 保税転売契約書", "Fwd: FW: 保税転売契約書"])
+def test_a_reply_to_a_mail_whose_subject_already_says_fw_is_read(env, subject):
+    # 実例（2026-12-02・12-04）: 先方の件名が「FW: …」で、返信の「Re: FW: …」を社内への転送と取り違えて見落とした
+    incoming(env, subject="FW: 保税転売契約書", body="森様\n署名のうえご返送ください。")
+    env.watcher.run_once()
+    env.model.checks["保税転売契約書"] = check(ANSWERED, "署名した契約書を返送しました。")
+    sent_by_mori(env, subject, "yamaki@ad.takashimaya.co.jp, fujita@rakutenken.jp", refs=mid_of("FW: 保税転売契約書"))
+    env.watcher.run_once()
+    assert "への返信を確認しました（森さん・" in room_posts(env)[-1] and state_of(env)["open"] == []
+
+
+def test_a_mail_passed_on_inside_is_noted_and_the_new_person_is_told(env):
+    env.config.data["mail_watch"]["colleagues"] = [{"name": "福本", "addresses": ["jimu@rakutenken.co.jp"]}]
+    incoming(env)
+    env.watcher.run_once()
+    sent_by_mori(env, "Fwd: 休業日のご確認", "jimu@rakutenken.co.jp", refs=REQUEST_ID, body="")
+    env.watcher.run_once()
+    item = state_of(env)["open"][0]
+    assert item["handoffs"][0]["to"] == ["福本さん"] and item["recipients"] == [MORI]
+    sent_by_mori(env, "Fwd: 休業日のご確認", "fujita@rakutenken.jp", refs=REQUEST_ID, body="",
+                 at=datetime(2026, 11, 19, 11, 30, tzinfo=JST))
+    env.watcher.run_once()
+    item = state_of(env)["open"][0]
+    assert item["recipients"] == [MORI, FUJITA] and item["staff"] == ["森", "藤田"]
+    assert len(room_posts(env)) == 1 and not any(kind == "check" for kind, _ in env.model.calls)
+    env.clock.now = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert "※11/19（木）11:30に森さんが藤田さんへ転送しています" in room_posts(env)[-1]
+
+
+def test_a_mail_between_colleagues_is_never_a_reply_to_the_partner(env):
+    incoming(env)
+    env.watcher.run_once()
+    env.model.checks["休業日のご確認"] = check(ANSWERED)
+    sent_by_mori(env, "Re: 休業日のご確認", "fujita@rakutenken.jp", refs=REQUEST_ID, body="藤田さん\n12/30から休みと伝えてください。")
+    env.watcher.run_once()
+    assert len(state_of(env)["open"]) == 1 and not any(kind == "check" for kind, _ in env.model.calls)
+
+
+def test_one_reply_can_answer_two_mails_of_the_same_person(env):
+    # 実例（2026-12-02）: 保税転売の書類の依頼が別の件名で2通続き、1通で返送した
+    incoming(env, subject="休業日のご確認", found=read(staff=["森"], partner="株式会社髙島屋 山木様", ask="休業日を回答してほしい"))
+    incoming(env, subject="書類の押印について", body="森様\n押印をお願いします。",
+             found=read(staff=["森"], partner="株式会社髙島屋 山木様", ask="押印して返送してほしい"))
+    incoming(env, subject="別の相談", body="森様\nいかがでしょうか。",
+             found=read(staff=["森"], partner="株式会社髙島屋 山木様", ask="企画への参加可否"))
+    env.watcher.run_once()
+    env.model.checks["先方の求め: 休業日"] = check(ANSWERED, "休業日を回答しました。")
+    env.model.checks["先方の求め: 押印"] = check(ANSWERED, "押印した書類も返送しました。")
+    env.model.checks["先方の求め: 企画"] = check("一部のみ", remaining="参加可否")  # 返信先ではない分の途中経過は言わない
+    sent_by_mori(env, "Re: 休業日のご確認", "yamaki@ad.takashimaya.co.jp", refs=REQUEST_ID)
+    env.watcher.run_once()
+    assert [i["subject"] for i in state_of(env)["open"]] == ["別の相談"] and state_of(env)["open"][0]["replies"] == []
+    assert not any("一部への回答" in body for body in room_posts(env))
+
+
+def test_the_list_says_whose_sent_mails_cannot_be_read(env, monkeypatch):
+    monkeypatch.delenv("MAIL_PASSWORD_FUJITA")
+    incoming(env, body="藤田様\nご返信ください。", found=read(staff=["藤田"], partner="株式会社髙島屋 山木様"))
+    env.watcher.run_once()
+    env.clock.now = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert "※藤田さんの送信済みメールはまだ直接読めないため" in room_posts(env)[-1]
+    monkeypatch.setenv("MAIL_PASSWORD_FUJITA", "x")
+    env.clock.now = datetime(2026, 11, 23, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert "直接読めないため" not in room_posts(env)[-1]
+
+
 # --- 読めなかったとき ---
 
 

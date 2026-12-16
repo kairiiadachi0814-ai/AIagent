@@ -74,6 +74,8 @@ ANSWERED, PARTIAL, ACK_ONLY, UNRELATED = "回答済み", "一部のみ", "受領
 VERDICTS = [ANSWERED, PARTIAL, ACK_ONLY, UNRELATED]
 
 SHORT_REPORT_CHARS = 30
+REOPENABLE = ("manual", "reply", "superseded", "passed", "corrected")  # 「③ 戻して」で戻せる閉じ方
+DIGEST_ASK_CHARS = 60  # 件数が多い朝の一覧で、急がない分の「先方の求め」を切る長さ
 MAX_CLOSED_LOG = 300
 MAX_RECENT = 60  # 再送の見分けに覚えておくメールの数
 MAX_SEEN_IDS = 1500  # 同じメールが複数の受信箱に届いたときの見分け（Message-ID）
@@ -173,6 +175,14 @@ def is_forward(subject: str) -> bool:
     return bool(_FORWARD_HEAD_RE.match(unicodedata.normalize("NFKC", str(subject or ""))))
 
 
+_REPLY_HEAD_RE = re.compile(r"^\s*re\s*:", re.I)
+
+
+def is_reply_subject(subject: str) -> bool:
+    """件名の先頭が「Re:」か。先方の件名に元から Fwd: が付いていると、返信は「Re: Fwd: …」になる。"""
+    return bool(_REPLY_HEAD_RE.match(unicodedata.normalize("NFKC", str(subject or ""))))
+
+
 def _loose(text: Any) -> str:
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(text or "")))
 
@@ -254,6 +264,23 @@ def relative_deadline(quote: str, received: date) -> date | None:
     return None
 
 
+_EXPIRY_RE = re.compile(r"(?:有効|閲覧|公開|掲載|保管|ダウンロード)(?:期限|期間)")
+_EVENT_RE = re.compile(r"商談|会議|打ち?合わ?せ|説明会|訪問|来社")
+_DUE_WORD_RE = re.compile(r"まで|迄|締|〆|期限|期日|必着|厳守|以内|中に")
+
+
+def not_a_due_date(quote: str) -> bool:
+    """抜き書きが、当社の返信・対応の締切ではない日付か。
+
+    実例（2026-12）: 「ダウンロード有効期限 12/22」「1/19（火）に、菓子バイヤー様と商談予定」
+    「12/4(金)の打合せ」を期日と読み、過ぎると「期日超過」と毎朝知らせていた。
+    """
+    text = _loose(quote)
+    if _EXPIRY_RE.search(text):
+        return True
+    return bool(_EVENT_RE.search(text)) and not _DUE_WORD_RE.search(text)
+
+
 def check_deadline(date_text: Any, quote: Any, received: date) -> date | None:
     """モデルが読んだ期日を、原文の抜き書きで確かめる。裏付けが取れた日付だけ返す。
 
@@ -301,10 +328,10 @@ READ_SYSTEM = """あなたは{company}の営業担当あてに届いたメール
 - needs_reply: 先方が当社からの返信・回答・提出・承諾・手配を求めているか。件名と、見えている本文に書かれていることだけで決める。
   true にするもの: 質問、「いかがでしょうか」、回答や返信の依頼、資料や書類の提出の依頼、承諾の依頼、手配や発送の依頼。
   false にするもの: お礼、情報の共有、了承の連絡、納期や出荷の連絡、資料を送っただけの連絡、「ご確認ください」「ご査収ください」で終わる連絡。
-  「修正があればご連絡ください」「問題があればご返信ください」「該当する情報があればご連絡ください」のような条件つきの求めは false とし、ask にその条件を書く。
+  「修正があればご連絡ください」「問題があればご返信ください」「該当する情報があればご連絡ください」「ご希望の場合はお申し込みください」「まだお済みでない場合はご連絡ください」「該当が無い場合は返信不要です」のような条件つきの求めは false とし、ask にその条件を書く。
   本文が省略されていても、見えている範囲に求めや問いが無ければ false とし、cut_off を true にする。
 - ask: 先方が当社に求めていること（何を、どうしてほしいか）を1文で。書かれていることだけを書き、「〜の可能性がある」のような推測は書かない。無ければ空。
-- deadline_quote と deadline_date: 先方が当社に求めている返信・提出・対応の期日。件名と本文の両方を見る。deadline_quote は期日が書かれている箇所を原文のまま短く抜き書きする（「11月27日(金)まで」）。deadline_date はその日付を YYYY-MM-DD で書く（年が無ければ受信日から見て最も近い先の日付）。期日が複数あれば最も早いもの。催事の会期、納品日、先方の予定など、当社の返信や対応の締切ではない日付は期日にしない。無ければ両方とも空。
+- deadline_quote と deadline_date: 先方が当社に求めている返信・提出・対応の期日。件名と本文の両方を見る。deadline_quote は期日が書かれている箇所を原文のまま短く抜き書きする（「11月27日(金)まで」）。deadline_date はその日付を YYYY-MM-DD で書く（年が無ければ受信日から見て最も近い先の日付）。期日が複数あれば最も早いもの。催事の会期、納品日、商談・会議・打合せの開催日、ファイルのダウンロードや閲覧の有効期限、先方の予定など、当社の返信や対応の締切ではない日付は期日にしない。無ければ両方とも空。
 - cut_off: 本文が省略されていて、依頼の内容や期日が省略された部分に続いていそうなら true。
 
 「先に届いて、まだ返信・対応が済んでいないメール」が添えられているときは、このメールはその続きです。needs_reply は、このメールが届いた後もなお当社の返信が要るかで決めてください。"""
@@ -606,6 +633,7 @@ class MailWatcher:
             if not item["deadline"] and old.get("deadline"):
                 item["deadline"], item["deadline_quote"] = old["deadline"], old.get("deadline_quote", "")
             item["follow_of"] = int(old.get("number") or 0) or item.get("follow_of", 0)
+            item["handoffs"] += old.get("handoffs") or []
             self._close(state, old, "superseded", 0, now)
         if self._tracked(item):
             item["number"] = int(item.get("follow_of") or 0) or self._take_number(state, now)
@@ -638,6 +666,8 @@ class MailWatcher:
                 quote = find_date_quote(date.fromisoformat(str(found.get("deadline_date") or "").strip()), whole)
             except ValueError:
                 quote = ""
+        if not_a_due_date(quote):
+            quote = ""
         deadline = check_deadline(found.get("deadline_date"), quote, received.date()) if quote else None
         return {
             "id": mid,
@@ -664,6 +694,7 @@ class MailWatcher:
             "attachments": len(mail.get("attachments") or []),
             "post_ids": [],
             "replies": [],
+            "handoffs": [],
         }
 
     @staticmethod
@@ -674,10 +705,12 @@ class MailWatcher:
     # --- 当社が送ったメール（返信の確認）---
 
     def _own_mail(self, state: dict, mail: dict, now: datetime, arrived: list[dict] | None = None) -> int:
+        """当社が送ったメール。取引先への返信なら中身を読み、社内へ回しただけなら誰へ回したかを控える。
+
+        転送（Fwd:）でも、宛先に取引先がいれば返信として読む（実例 2026-12-02・12-04: 先方の件名が
+        「FW: …」「Fwd: …」で、返信が「Re: FW: …」になり、社内への転送と取り違えて見落とした）。
+        """
         mid = str(mail.get("ref"))
-        if is_forward(mail["subject"]):
-            self._audit({"type": "mail_skip", "message_id": mid, "reason": "own_forward"})
-            return 0
         key = thread_key(mail["subject"])
         if self._seen_before(state, mail, key):
             self._audit({"type": "mail_skip", "message_id": mid, "reason": "duplicate"})
@@ -686,14 +719,26 @@ class MailWatcher:
         sent_at = mail["received"]
         before = [i for i in state["open"] if (_parse_iso(i.get("received_at")) or sent_at) <= sent_at]
         references = set(mail.get("references") or [])
-        # 返信関係のID（メールサーバーから読んだときだけ分かる）→ 件名 → 宛名の取引先名、の順で探す
-        candidates = [i for i in before if i.get("message_id") and i["message_id"] in references]
-        if not candidates:
-            candidates = [i for i in before if same_thread(i.get("key", ""), key)]
-        if not candidates:
+        # 返信関係のID（メールサーバーから読んだときだけ分かる）→ 件名、の順で探す
+        linked = [i for i in before if i.get("message_id") and i["message_id"] in references]
+        if not linked:
+            linked = [i for i in before if same_thread(i.get("key", ""), key)]
+        sent_to = [str(a).lower() for a in (mail.get("to") or []) + (mail.get("cc") or [])]
+        if self._stays_inside(mail["subject"], sent_to, before):
+            return self._handed_over(state, mail, linked, sent_to, key)
+        # 宛先のアドレスが、待っているメールの差出人そのもの。1通の返信で、同じ人から届いた別の
+        # メールにも答えていることがある（実例 2026-12-02: 保税転売の書類の依頼が2通続き、1通で返送した）
+        addressed = [i for i in before if i.get("sender") in sent_to]
+        extra: list[dict] = []
+        if linked:
+            limit = int(self._settings().get("max_extra_checks", 5))
+            extra = sorted((i for i in addressed if i not in linked),
+                           key=lambda i: str(i.get("received_at", "")), reverse=True)[:limit]
+            candidates = linked + extra
+        else:
             # 件名を変えて返信することがある（「産地証明書を提出してほしい」に「マロングラッセ産地証明」
-            # という新しい件名で送る）。宛名にその取引先の名前があるメールは、中身を読んで確かめる
-            candidates = [i for i in before if written_to(i.get("partner", ""), mail["text"])]
+            # という新しい件名で送る）。宛名か宛先にその取引先があるメールは、中身を読んで確かめる
+            candidates = [i for i in before if i in addressed or written_to(i.get("partner", ""), mail["text"])]
         if not candidates:
             self._remember(state, mail, key)
             self._audit({"type": "mail_skip", "message_id": mid, "reason": "own"})
@@ -713,6 +758,8 @@ class MailWatcher:
                          "reply_id": mid, "verdict": verdict, "usage": found.get("_usage")})
             if verdict not in (ANSWERED, PARTIAL, ACK_ONLY):
                 continue
+            if verdict != ANSWERED and any(item is i for i in extra):
+                continue  # 返信先ではない別のメール。答えきったと読めたときだけ閉じ、途中経過とは言わない
             reply = {
                 "id": mid,
                 "link_id": link_id,
@@ -733,6 +780,47 @@ class MailWatcher:
                 self._short_posts[item["id"]] = reply
         self._remember(state, mail, key)
         return calls
+
+    def _stays_inside(self, subject: str, sent_to: list[str], before: list[dict]) -> bool:
+        """取引先へは送っていないメールか（社内だけのやり取り、担当者や応援スタッフへの転送）。"""
+        own = self._settings().get("own_domains")
+        outside = [a for a in sent_to if not matches_sender(a, own)]
+        if sent_to and not outside:
+            return True
+        if not is_forward(subject) or is_reply_subject(subject):
+            return False
+        # 先頭が「Fwd:」のメール。宛先に取引先（待っているメールと同じドメイン）がいれば返信として読む
+        domains = {a.rpartition("@")[2] for a in outside}
+        return not any(str(i.get("sender", "")).rpartition("@")[2] in domains for i in before)
+
+    def _handed_over(self, state: dict, mail: dict, linked: list[dict], sent_to: list[str], key: str) -> int:
+        """社内へ回したメール。返信とは数えず、誰が誰へ回したかだけを控えて一覧に添える。"""
+        mid = str(mail.get("ref"))
+        forward = is_forward(mail["subject"])
+        self._audit({"type": "mail_skip", "message_id": mid, "reason": "own_forward" if forward else "own_internal"})
+        if not sent_to:
+            return 0  # 通知ルームの通知には宛先が無い。誰へ回したかは分からない
+        self._remember(state, mail, key)
+        if not forward:
+            return 0
+        own = self._settings().get("own_domains")
+        sender = str(mail.get("sender", "")).lower()
+        names = _unique(
+            self._staff_name(a) if matches_sender(a, own) else "社外のアドレス" for a in sent_to if a != sender
+        )
+        if not names:
+            return 0  # 自分あての控え
+        for item in linked:
+            item.setdefault("handoffs", []).append(
+                {"id": mid, "at": mail["received"].isoformat(), "by": self._staff_name(sender), "to": names}
+            )
+            # 回した先も担当者（staff）なら、その人にも以後の一覧で知らせる
+            for person in self._staff():
+                if set(person["addresses"]) & set(sent_to) and person["account_id"] not in item["recipients"]:
+                    item["recipients"].append(person["account_id"])
+                    if item.get("staff"):
+                        item["staff"].append(person["name"])
+        return 0
 
     def _post_reply_confirmed(self, state: dict, item: dict, reply: dict) -> None:
         """返信を確かめて閉じたことを、To 無しで一言置く（黙って閉じない）。"""
@@ -871,7 +959,9 @@ class MailWatcher:
         if now < at_clock(today, parse_clock(settings.get("morning_time"), (9, 0))):
             return False
         marks["morning"] = today.isoformat()
+        finished = self._finished_since(state, marks.get("listed_at"))
         expired = self._expire(state, now)
+        passed = self._drop_passed(state, today)
         days_before = int(settings.get("deadline_only_days_before", 3))
         due = []
         for item in state["open"]:
@@ -883,18 +973,26 @@ class MailWatcher:
                 if (date.fromisoformat(item["deadline"]) - today).days > days_before:
                     continue
             due.append(item)
-        if not due and not expired:
+        if not due and not expired and not passed:
             return False
+        marks["listed_at"] = now.isoformat()
         lines = []
         if due:
             lines.append(f"おはようございます。返信・対応をまだ確認できていないメールが{len(due)}件あります。")
-            lines += self._list_lines(due, today)
+            if finished:
+                lines.append(f"前回の一覧のあとに完了した分: {'・'.join(self._mark(i) for i in finished)}（{len(finished)}件）")
+            if len(due) > int(settings.get("list_detail_max", 10)):
+                lines += self._digest_lines(due, today)
+            else:
+                lines += self._list_lines(due, today)
             lines.append(self._report_hint(due))
         if expired:
             lines.append(
                 f"※{'・'.join(self._mark(i) for i in expired)} は、受信から{int(settings.get('max_open_days', 30))}日を過ぎたため"
                 "一覧から外しました。"
             )
+        if passed:
+            lines.append(f"※{'・'.join(self._mark(i) for i in passed)} は、返信が不要で期日も過ぎたため一覧から外しました。")
         mid = self._send(self._with_heads(_unique(a for i in due for a in i["recipients"]), lines))
         self._link(due, mid)
         self._audit({"type": "mail_list", "kind": "morning", "numbers": [int(i.get("number") or 0) for i in due]})
@@ -941,6 +1039,88 @@ class MailWatcher:
             self._close(state, item, "expired", 0, now)
         return old
 
+    def _drop_passed(self, state: dict, today: date) -> list[dict]:
+        """返信は要らず期日だけを見ていたメールを、期日を過ぎたら外す。
+
+        返信が来ないので自動では閉じられず、「期日超過」のまま毎朝載り続けていた（実例 2026-12: ㉖）。
+        """
+        after = int(self._settings().get("deadline_only_days_after", 3))
+        old = [
+            i for i in state["open"]
+            if not i.get("needs_reply") and i.get("deadline")
+            and (today - date.fromisoformat(i["deadline"])).days > after
+        ]
+        for item in old:
+            self._close(state, item, "passed", 0, self._now())
+        return old
+
+    @staticmethod
+    def _finished_since(state: dict, since: Any) -> list[dict]:
+        """前回の朝の一覧のあとに、返信の確認か人の報告で完了になったメール。"""
+        start = _parse_iso(since)
+        if start is None:
+            return []
+        done = []
+        for entry in state.get("closed_log") or []:
+            closed = _parse_iso(entry.get("closed_at"))
+            if entry.get("how") in ("reply", "manual") and closed is not None and closed > start:
+                done.append(entry)
+        return done
+
+    def _digest_lines(self, items: list[dict], today: date) -> list[str]:
+        """件数が多い朝の一覧。急ぐ分だけ詳しく、残りは1件1行にする。
+
+        実例（2026-12-16）: 41件を1件4行で並べ、急ぐものが埋もれて読めない長さになっていた。
+        """
+        soon = next_business_day(today)
+        groups: dict[str, list[dict]] = {"期日超過": [], "期日が近い": [], "期日がこの先": [],
+                                         "期日の日付を確定できなかった": [], "期日の記載なし": []}
+        for item in sorted(items, key=lambda i: self._urgency(i, today)):
+            if item.get("deadline"):
+                day = date.fromisoformat(item["deadline"])
+                name = "期日超過" if day < today else ("期日が近い" if day <= soon else "期日がこの先")
+            else:
+                name = "期日の日付を確定できなかった" if item.get("deadline_unsure") else "期日の記載なし"
+            groups[name].append(item)
+        lines = []
+        counts = [
+            f"{s['name']}さん {sum(s['account_id'] in i['recipients'] for i in items)}件" for s in self._staff()
+        ]
+        if len(counts) > 1:
+            lines.append(f"担当別: {'、'.join(counts)}（複数の担当者あての分は、それぞれに数えています）")
+        for name, members in groups.items():
+            if not members:
+                continue
+            lines += ["", f"■ {name}（{len(members)}件）"]
+            for item in members:
+                want = str(item.get("ask") or item.get("summary") or "")
+                if name in ("期日超過", "期日が近い"):
+                    lines.append(f"{self._mark(item)}{self._status_label(item, today)} {self._who(item)}　{self._to_phrase(item)}")
+                    lines.append(f"　{want}")
+                    lines += ["　" + line for line in self._link_lines("メール", self._item_link(item))]
+                else:
+                    when = (f"{short_date(date.fromisoformat(item['deadline']))}まで" if item.get("deadline")
+                            else f"{short_date(_parse_iso(item['received_at']).date())}受信")
+                    short = want if len(want) <= DIGEST_ASK_CHARS else want[:DIGEST_ASK_CHARS] + "…"
+                    lines.append(f"{self._mark(item)} {when} {self._who(item)}　{self._to_phrase(item)}　{short}")
+                lines += self._progress_lines(item, brief=True)
+        lines += ["", "全件の件名とメールへのリンクは、アシスタントあてに「一覧」と送ると表示します。"]
+        return lines
+
+    def _progress_lines(self, item: dict, brief: bool = False) -> list[str]:
+        """返信の途中経過と、社内へ回した記録。"""
+        lines = []
+        for reply in (item.get("replies") or [])[-1:]:
+            if brief:
+                left = f"。残り: {reply['remaining']}" if reply.get("remaining") else ""
+                lines.append(f"　※{self._when(reply['at'])}に{reply['by']}が返信、まだ途中のようです{left}")
+            else:
+                note = f"　※{self._when(reply['at'])}に{reply['by']}の返信を確認しましたが、まだ残っていそうな点があります"
+                lines.append(note + (f"（{reply['remaining']}）" if reply.get("remaining") else ""))
+        for handoff in (item.get("handoffs") or [])[-1:]:
+            lines.append(f"　※{self._when(handoff['at'])}に{handoff['by']}が{'・'.join(handoff['to'])}へ転送しています")
+        return lines
+
     def _list_lines(self, items: list[dict], today: date) -> list[str]:
         lines = []
         for item in sorted(items, key=lambda i: self._urgency(i, today)):
@@ -949,9 +1129,7 @@ class MailWatcher:
             lines.append(f"　先方の求め: {item.get('ask') or item.get('summary', '')}")
             link = self._item_link(item)
             lines.append(f"　{self._when(item['received_at'])} 受信" + (f"　メール: {message_url(self._room_id(), link)}" if link else ""))
-            for reply in (item.get("replies") or [])[-1:]:
-                note = f"　※{self._when(reply['at'])}に{reply['by']}の返信を確認しましたが、まだ残っていそうな点があります"
-                lines.append(note + (f"（{reply['remaining']}）" if reply.get("remaining") else ""))
+            lines += self._progress_lines(item)
         return lines
 
     @staticmethod
@@ -978,10 +1156,27 @@ class MailWatcher:
 
     def _report_hint(self, items: list[dict]) -> str:
         example = self._mark(items[0]) if items else "①"
-        return (
+        hint = (
             "返信を送ると、内容を確認して完了にします。すでに済んでいる場合や返信が要らない場合は、"
             f"「{example} 対応完了」のように番号でお知らせください。"
         )
+        unread = self._unread_senders(items)
+        if unread:
+            hint += (
+                f"\n※{'・'.join(unread)}の送信済みメールはまだ直接読めないため、返信が済んでいても残っていることがあります。"
+                "済んだ分は番号でお知らせください。"
+            )
+        return hint
+
+    def _unread_senders(self, items: list[dict]) -> list[str]:
+        """載せたメールの担当者のうち、送信済みフォルダを読めていない人（ほかの箱は直接読めているとき）。"""
+        active = {str(b.get("name")) for b in self._active_mailboxes()}
+        if not active:
+            return []
+        return [
+            f"{s['name']}さん" for s in self._staff()
+            if s["name"] not in active and any(s["account_id"] in i["recipients"] for i in items)
+        ]
 
     # --- 人からの返事 ---
 
@@ -1077,7 +1272,7 @@ class MailWatcher:
             if n in open_numbers:
                 still_open.append(n)
                 continue
-            hits = [e for e in log if int(e.get("number") or 0) == n and e.get("how") in ("manual", "reply", "superseded")]
+            hits = [e for e in log if int(e.get("number") or 0) == n and e.get("how") in REOPENABLE]
             if not hits:
                 unknown.append(n)
                 continue
@@ -1583,8 +1778,8 @@ class MailWatcher:
             print("[warn] 営業メールの状態を保存できませんでした", flush=True)
 
 
-def _unique(values: Any) -> list[int]:
-    seen: list[int] = []
+def _unique(values: Any) -> list[Any]:
+    seen: list[Any] = []
     for value in values:
         if value not in seen:
             seen.append(value)

@@ -364,6 +364,12 @@ _DEFAULTS: dict[str, Any] = {
         "final_time": "15:00",
         # 返信は要らないが期日のあるメールを、朝の一覧に載せ始める日数
         "deadline_only_days_before": 3,
+        # そのメールを、期日を過ぎて何日で一覧から外すか
+        "deadline_only_days_after": 3,
+        # 朝の一覧がこの件数を超えたら、急ぐ分だけ詳しく書き、残りは1件1行にする
+        "list_detail_max": 10,
+        # 当社の返信1通について、返信先のほかに、同じ人から届いた別のメールも確かめる件数の上限
+        "max_extra_checks": 5,
         # これを過ぎたら一覧から外す（期日がまだ先のものは残す）
         "max_open_days": 30,
         "max_per_run": 15,

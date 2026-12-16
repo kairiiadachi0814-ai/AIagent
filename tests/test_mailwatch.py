@@ -26,6 +26,7 @@ from raizuinu.mailwatch import (
     is_done_report,
     is_forward,
     matches_sender,
+    not_a_due_date,
     parse_mail_notice,
     relative_deadline,
     same_thread,
@@ -613,6 +614,80 @@ def test_an_answered_mail_is_not_listed(env):
     env.clock.now = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
     env.watcher.run_once()
     assert len(env.cw.sent) == 2  # 届いた知らせと、返信を確かめた知らせだけ
+
+
+def test_a_date_that_is_not_our_due_date_is_not_followed(env):
+    # 実例（2026-12）: ダウンロードの有効期限・商談の予定日・打合せの日を期日と読み、過ぎると「期日超過」と知らせていた
+    assert not_a_due_date("ダウンロード有効期限\n2026年12月22日 23:59")
+    assert not_a_due_date("1/19（火）に、菓子バイヤー様と商談予定") and not_a_due_date("12/4(金)の打合せ")
+    assert not not_a_due_date("商談日前日（12/21）までに") and not not_a_due_date("11月27日(金)まで")
+    partner_mail(env, subject="カタログ見本データ送付", text="森様\nダウンロード有効期限 2026年11月27日 23:59",
+                 needs_reply=False, ask="", quote="ダウンロード有効期限 2026年11月27日", day="2026-11-27")
+    env.watcher.run_once()
+    assert "期日: 記載なし" in env.cw.sent[0][1] and state_of(env)["open"] == []
+
+
+def many_open(env, count=12):
+    for n in range(1, count + 1):
+        partner_mail(env, subject=f"確認依頼その{n:02d}", staff=["藤田"] if n % 2 else ["森"],
+                     text="藤田様\n森様\nご回答ください。", partner=f"取引先{n:02d} 担当様", ask=f"{n:02d}番の件を回答してほしい")
+    partner_mail(env, subject="急ぎの確認", staff=["森"], text="森様\n11月19日(木)までにご回答ください。",
+                 partner="株式会社髙島屋 山木様", ask="数量を回答してほしい", quote="11月19日(木)まで", day="2026-11-19")
+    env.watcher.run_once()
+
+
+def test_a_long_morning_list_is_detailed_only_where_it_is_urgent(env):
+    # 実例（2026-12-16）: 41件を1件4行で並べ、急ぐものが埋もれていた
+    many_open(env)
+    env.clock.now = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    body = env.cw.sent[-1][1]
+    assert "まだ確認できていないメールが13件あります。" in body
+    assert "担当別: 森さん 7件、藤田さん 6件" in body
+    assert body.index("■ 期日超過（1件）") < body.index("■ 期日の記載なし（12件）")
+    assert "⑬【期日超過・11/19（木）まで】 株式会社髙島屋 山木様　→ 森さん\n　数量を回答してほしい\n　メール: " in body
+    # 急がない分は1件1行。それでも全件を載せる
+    assert "\n① 11/19（木）受信 取引先01 担当様　→ 藤田さん　01番の件を回答してほしい\n② " in body
+    assert all(f"{n:02d}番の件" in body for n in range(1, 13))
+    assert body.count("メール: ") == 1 and "「一覧」と送ると表示します。" in body
+    env.cw.add(SHINODA, f"[To:{ME}]アシスタントさん\n一覧")
+    env.watcher.run_once()
+    assert env.cw.sent[-1][1].count("件名: ") == 13
+
+
+def test_the_morning_list_says_what_was_finished_since_the_last_one(env):
+    partner_mail(env)
+    partner_mail(env, subject="福袋について", partner="株式会社大丸松坂屋百貨店 山岡様")
+    env.watcher.run_once()
+    env.clock.now = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert "前回の一覧のあと" not in env.cw.sent[-1][1]  # 初回は比べる相手が無い
+    env.cw.add(MORI, "① 対応完了")
+    env.clock.now = datetime(2026, 11, 20, 10, 0, tzinfo=JST)
+    env.watcher.run_once()
+    env.clock.now = datetime(2026, 11, 23, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert "前回の一覧のあとに完了した分: ①（1件）" in env.cw.sent[-1][1]
+    env.clock.now = datetime(2026, 11, 24, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert "前回の一覧のあと" not in env.cw.sent[-1][1]
+
+
+def test_a_mail_that_needs_no_reply_leaves_the_list_after_its_deadline(env):
+    partner_mail(env, subject="年末年始の登録スケジュール", text="森様\n予定がある場合は11月20日(金)までにご提出ください。",
+                 needs_reply=False, ask="予定があれば提出", quote="11月20日(金)まで", day="2026-11-20")
+    env.watcher.run_once()
+    for day in (20, 23):
+        env.clock.now = datetime(2026, 11, day, 9, 0, tzinfo=JST)
+        env.watcher.run_once()
+    assert len(state_of(env)["open"]) == 1
+    env.clock.now = datetime(2026, 11, 24, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert "※① は、返信が不要で期日も過ぎたため一覧から外しました。" in env.cw.sent[-1][1]
+    assert state_of(env)["open"] == [] and state_of(env)["closed_log"][-1]["how"] == "passed"
+    env.cw.add(MORI, "① 戻して")
+    env.watcher.run_once()
+    assert len(state_of(env)["open"]) == 1
 
 
 # --- 人からの返事 ---
