@@ -916,7 +916,7 @@ class MailWatcher:
         lines.append("期日: " + self._deadline_phrase(item, today))
         attached = f"　添付{item['attachments']}件" if item.get("attachments") else ""
         lines.append(f"受信: {self._when(item['received_at'])}{attached}")
-        lines += self._link_lines("メール", self._item_link(item))
+        lines += self._mail_links(item)
         if item.get("cut_off") and item.get("source") == IMAP:
             lines.append("※本文が長いため、先頭の部分だけで判断しています。メール本体もご確認ください。")
         elif item.get("cut_off"):
@@ -1097,7 +1097,7 @@ class MailWatcher:
                 if name in ("期日超過", "期日が近い"):
                     lines.append(f"{self._mark(item)}{self._status_label(item, today)} {self._who(item)}　{self._to_phrase(item)}")
                     lines.append(f"　{want}")
-                    lines += ["　" + line for line in self._link_lines("メール", self._item_link(item))]
+                    lines += ["　" + line for line in self._mail_links(item)]
                 else:
                     when = (f"{short_date(date.fromisoformat(item['deadline']))}まで" if item.get("deadline")
                             else f"{short_date(_parse_iso(item['received_at']).date())}受信")
@@ -1127,8 +1127,9 @@ class MailWatcher:
             lines.append(f"{self._mark(item)}{self._status_label(item, today)} {self._who(item)}　{self._to_phrase(item)}")
             lines.append(f"　件名: {item['subject']}")
             lines.append(f"　先方の求め: {item.get('ask') or item.get('summary', '')}")
-            link = self._item_link(item)
-            lines.append(f"　{self._when(item['received_at'])} 受信" + (f"　メール: {message_url(self._room_id(), link)}" if link else ""))
+            links = self._mail_links(item)
+            lines.append("　" + "　".join([f"{self._when(item['received_at'])} 受信"] + links[:1]))
+            lines += ["　" + line for line in links[1:]]
             lines += self._progress_lines(item)
         return lines
 
@@ -1524,6 +1525,45 @@ class MailWatcher:
             return str(reply["link_id"])
         return str(reply["id"]) if "link_id" not in reply and str(reply.get("id", "")).isdigit() else ""
 
+    def _mail_links(self, item: dict) -> list[str]:
+        """メールそのもの（WEBメール）と、通知ルームの通知へのリンク。
+
+        WEBメールで開けるのは、その受信箱にログインしている人だけなので、通知のリンクも必ず並べる。
+        """
+        lines = []
+        url = self._webmail_url(item)
+        if url:
+            lines.append(f"メール（{str(item['id']).split(':')[1]}さんのWEBメール）: {url}")
+        return lines + self._link_lines("通知", self._item_link(item))
+
+    def _webmail_url(self, item: dict) -> str:
+        """受信箱にあるメールをWEBメールで開くURL。作れなければ空。
+
+        URLの番号は、メールサーバーの番号（受信箱のUID）と同じ（2026-12-17 に森さんの (53) で確認）。
+        別のフォルダへ移すと番号が変わるので、受信箱に無くなったメール（`left_inbox`）には付けない。
+        """
+        parts = str(item.get("id", "")).split(":")
+        if len(parts) != 4 or parts[0] != IMAP or parts[2] != "inbox" or item.get("left_inbox"):
+            return ""
+        for box in self._settings().get("mailboxes") or []:
+            if str(box.get("name") or box.get("address")) == parts[1]:
+                return str(box.get("webmail_url") or "").replace("{uid}", parts[3])
+        return ""
+
+    def _note_left_inbox(self, state: dict, name: str, reader: Any, same_numbers: bool) -> None:
+        """受信箱から別のフォルダへ移された（または消された）メールに印を付ける。受信箱を開いた状態で呼ぶ。"""
+        items = {}
+        for item in state["open"]:
+            parts = str(item.get("id", "")).split(":")
+            if len(parts) == 4 and parts[:3] == [IMAP, name, "inbox"] and not item.get("left_inbox"):
+                items[int(parts[3])] = item
+        if not items:
+            return
+        present = set(reader.uids_after(min(items) - 1)) if same_numbers else set()
+        for uid, item in items.items():
+            if uid not in present:
+                item["left_inbox"] = True
+
     def _link_lines(self, label: str, message_id: str) -> list[str]:
         return [f"{label}: {message_url(self._room_id(), message_id)}"] if message_id else []
 
@@ -1579,6 +1619,8 @@ class MailWatcher:
                                 raise
                             continue  # 開けないフォルダ（サーバーの設定用など）は飛ばす
                         place = state.setdefault("imap", {}).setdefault(name, {}).setdefault(key, {})
+                        if key == "inbox" and not last:
+                            self._note_left_inbox(state, name, reader, place.get("uidvalidity") == info["uidvalidity"])
                         if last:
                             uids = reader.last_uids(last) if key == "inbox" or kind == "sent" else []
                         elif "last_uid" not in place or place.get("uidvalidity") != info["uidvalidity"]:

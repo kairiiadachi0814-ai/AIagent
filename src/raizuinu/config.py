@@ -391,7 +391,8 @@ _DEFAULTS: dict[str, Any] = {
             # 続けてこの回数読めなかったら、管理者ルームへ知らせる（1日1回）
             "alert_after_failures": 3,
         },
-        # 受信箱（name・address・host・port・password_env。任意で user・sent_folder・skip_folders・tls.pin_sha256）
+        # 受信箱（name・address・host・port・password_env。任意で user・sent_folder・skip_folders・tls.pin_sha256・
+        # webmail_url＝WEBメールで1通を開くURL。{uid} に受信箱での番号が入る）
         "mailboxes": [],
     },
     # 議論ウォッチャー（5分ごとのタイマーで実行。modeは shadow=管理者へ内報のみ / live=ルームへ投稿）

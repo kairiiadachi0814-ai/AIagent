@@ -259,7 +259,7 @@ def test_a_partner_mail_is_told_to_the_person_it_is_addressed_to(env):
     assert "件名: 確認：天津甘栗：パッケージの件" in body
     assert "返信: 必要（ロゴシールを貼るか回答してほしい）" in body
     assert "期日: 11月27日（金）・あと8日　原文「11月27日(金)まで」" in body
-    assert f"メール: https://www.chatwork.com/#!rid{ROOM}-{mid}" in body
+    assert f"通知: https://www.chatwork.com/#!rid{ROOM}-{mid}" in body
     assert "「① 対応完了」" in body
     item = state_of(env)["open"][0]
     assert item["number"] == 1 and item["deadline"] == "2026-11-27" and item["recipients"] == [MORI]
@@ -645,11 +645,11 @@ def test_a_long_morning_list_is_detailed_only_where_it_is_urgent(env):
     assert "まだ確認できていないメールが13件あります。" in body
     assert "担当別: 森さん 7件、藤田さん 6件" in body
     assert body.index("■ 期日超過（1件）") < body.index("■ 期日の記載なし（12件）")
-    assert "⑬【期日超過・11/19（木）まで】 株式会社髙島屋 山木様　→ 森さん\n　数量を回答してほしい\n　メール: " in body
+    assert "⑬【期日超過・11/19（木）まで】 株式会社髙島屋 山木様　→ 森さん\n　数量を回答してほしい\n　通知: " in body
     # 急がない分は1件1行。それでも全件を載せる
     assert "\n① 11/19（木）受信 取引先01 担当様　→ 藤田さん　01番の件を回答してほしい\n② " in body
     assert all(f"{n:02d}番の件" in body for n in range(1, 13))
-    assert body.count("メール: ") == 1 and "「一覧」と送ると表示します。" in body
+    assert body.count("通知: ") == 1 and "「一覧」と送ると表示します。" in body
     env.cw.add(SHINODA, f"[To:{ME}]アシスタントさん\n一覧")
     env.watcher.run_once()
     assert env.cw.sent[-1][1].count("件名: ") == 13

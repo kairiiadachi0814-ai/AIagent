@@ -176,7 +176,7 @@ def test_a_new_mail_on_the_server_is_read_in_full_and_announced(env):
     assert body.startswith(f"[To:{MORI}]森さん\n取引先からメールが届いています。")
     assert "① 株式会社髙島屋 山木様　→ 森さん" in body
     assert "期日: 11月27日（金）・あと8日　原文「11/27(金)まで」" in body  # 400字より後ろに書かれた期日
-    assert "添付1件" in body and "メール: " not in body  # 通知ルームに通知が無ければリンクは付けない
+    assert "添付1件" in body and "通知: " not in body  # 通知ルームに通知が無ければリンクは付けない
     sent_to_model = env.model.calls[0][1]
     assert "宛先（To）: ymori@rakutenken.co.jp" in sent_to_model and "提出締め切り：11/27(金)まで" in sent_to_model
     item = state_of(env)["open"][0]
@@ -226,7 +226,7 @@ def test_the_same_mail_seen_on_the_server_and_in_the_room_is_announced_once(env)
     assert env.watcher.run_once() == 1
     body = room_posts(env)[0]
     assert len(room_posts(env)) == 1 and len(env.model.calls) == 1
-    assert f"メール: https://www.chatwork.com/#!rid{ROOM}-{mid}" in body  # 通知があれば、その投稿へのリンクを添える
+    assert f"通知: https://www.chatwork.com/#!rid{ROOM}-{mid}" in body  # 通知があれば、その投稿へのリンクを添える
 
 
 def test_a_notice_that_comes_later_is_linked_afterwards(env):
@@ -294,6 +294,37 @@ def test_a_reply_saved_in_the_other_sent_folder_is_found_too(env):
     env.clock.now = datetime(2026, 11, 19, 11, 5, tzinfo=JST)
     env.watcher.run_once()
     assert "への返信を確認しました（森さん・" in room_posts(env)[1] and state_of(env)["open"] == []
+
+
+WEBMAIL = "https://webmail.wpx.ne.jp/mail/inbox/{uid}?folder=INBOX&page=1&sort=DESC"
+
+
+def test_the_mail_itself_is_linked_beside_the_notice(env):
+    # 指示（2026-12-17）: 通知のURLではなく、届いたメールのURLへ。開けるのは箱の持ち主だけなので、通知も並べる
+    env.config.data["mail_watch"]["mailboxes"][0]["webmail_url"] = WEBMAIL
+    mid = env.cw.mail("yamaki@ad.takashimaya.co.jp", "休業日のご確認", "森様", received="2026-11-19 10:00")
+    uid = incoming(env)
+    env.watcher.run_once()
+    mail = f"メール（森さんのWEBメール）: {WEBMAIL.replace('{uid}', str(uid))}"
+    notice_line = f"通知: https://www.chatwork.com/#!rid{ROOM}-{mid}"
+    assert f"{mail}\n{notice_line}" in room_posts(env)[0]
+    env.clock.now = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    assert f"受信　{mail}\n　{notice_line}" in room_posts(env)[-1]
+
+
+def test_a_mail_moved_out_of_the_inbox_keeps_only_the_notice_link(env):
+    # フォルダへ移すと番号が変わり、受信箱のURLでは開けなくなる
+    env.config.data["mail_watch"]["mailboxes"][0]["webmail_url"] = WEBMAIL
+    uid = incoming(env)
+    other = incoming(env, subject="別の確認")
+    env.watcher.run_once()
+    del env.server.boxes["森"]["inbox"][uid]
+    env.clock.now = datetime(2026, 11, 20, 9, 0, tzinfo=JST)
+    env.watcher.run_once()
+    body = room_posts(env)[-1]
+    assert f"/inbox/{uid}?" not in body and f"/inbox/{other}?" in body
+    assert [bool(i.get("left_inbox")) for i in state_of(env)["open"]] == [True, False]
 
 
 # --- 当社の返信 ---
@@ -500,6 +531,6 @@ def test_the_real_settings_name_only_variables_never_passwords():
     settings = Config.load().mail_watch
     assert [box["name"] for box in settings["mailboxes"]] == ["森", "藤田", "福本"]
     for box in settings["mailboxes"]:
-        assert set(box) <= {"name", "address", "host", "port", "password_env", "user", "sent_folder", "tls"}
+        assert set(box) <= {"name", "address", "host", "port", "password_env", "user", "sent_folder", "tls", "webmail_url"}
         assert box["password_env"].startswith("MAIL_PASSWORD_") and "password" not in box
         assert not (box.get("tls") or {}).get("pin_sha256")  # 証明書の検証を外す設定は、判断を得てから入れる
