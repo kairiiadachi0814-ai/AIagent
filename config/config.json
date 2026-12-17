@@ -313,15 +313,14 @@
       "c-admin.jp",
       "do-furusato.com"
     ],
-    "_staff_note": "当社の担当者。name は宛名に書かれる苗字、addresses は本人が送信に使うアドレス（返信者の表示用）。宛名にどの担当者も無いメールは全員へ知らせる。担当者が増えたら1件足す",
+    "_staff_note": "当社の担当者。name は宛名に書かれる苗字、addresses は本人が送信に使うアドレス（返信者の表示用）。宛名にどの担当者も無いメールは全員へ知らせる。担当者が増えたら1件足す。only_named が true の人（福本さん。指示 2026-12-17）には、宛名・メールの宛先・受信箱で本人あてと分かるメールと、本人へ転送されたメールだけを知らせ、「全員」には含めない",
     "staff": [
       { "account_id": 10604615, "name": "森", "addresses": ["ymori@rakutenken.co.jp"] },
-      { "account_id": 5631017, "name": "藤田", "addresses": ["fujita@rakutenken.jp"] }
+      { "account_id": 5631017, "name": "藤田", "addresses": ["fujita@rakutenken.jp"] },
+      { "account_id": 9763216, "name": "福本", "addresses": ["jimu@rakutenken.co.jp"], "only_named": true }
     ],
     "_colleagues_note": "担当者以外で、営業のメールを送る社員（返信者の名前の表示にだけ使う。知らせの宛先にはならない）",
-    "colleagues": [
-      { "name": "福本", "addresses": ["jimu@rakutenken.co.jp"] }
-    ],
+    "colleagues": [],
     "morning_time": "09:00",
     "final_time": "15:00",
     "deadline_only_days_before": 3,

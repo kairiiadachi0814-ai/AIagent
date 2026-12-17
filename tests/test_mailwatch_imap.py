@@ -414,6 +414,55 @@ def test_a_reply_to_a_mail_whose_subject_already_says_fw_is_read(env, subject):
     assert "への返信を確認しました（森さん・" in room_posts(env)[-1] and state_of(env)["open"] == []
 
 
+FUKUMOTO = 9763216
+
+
+def add_fukumoto(env, monkeypatch):
+    """事務（jimu@）の箱を足す。本人あてと分かるメールだけを福本さんに知らせる（指示 2026-12-17）。"""
+    settings = env.config.data["mail_watch"]
+    settings["staff"].append({"account_id": FUKUMOTO, "name": "福本", "addresses": ["jimu@rakutenken.co.jp"], "only_named": True})
+    settings["mailboxes"].append({"name": "福本", "address": "jimu@rakutenken.co.jp", "host": "sv1151.wpx.ne.jp",
+                                  "password_env": "MAIL_PASSWORD_FUKUMOTO", "webmail_url": "https://webmail.example/{uid}"})
+    env.server.put("福本", "inbox", build(subject="前からあるメール", message_id="<old-jimu@x>"))
+    monkeypatch.setenv("MAIL_PASSWORD_FUKUMOTO", "x")
+    env.watcher.run_once()  # 初めて開く箱は、いまあるメールを既読として控えるだけ
+
+
+def test_a_mail_to_the_office_box_is_told_to_its_owner_and_closed_by_their_reply(env, monkeypatch):
+    add_fukumoto(env, monkeypatch)
+    assert room_posts(env) == []
+    env.model.reads["確約書の修正依頼"] = read(staff=[], addressee="ご担当者様", partner="株式会社郵便局物販サービス 中谷様")
+    uid = env.server.put("福本", "inbox", build(sender="y.nakatani@jp-ts.jp", to="jimu@rakutenken.co.jp", subject="確約書の修正依頼",
+                                               body="ご担当者様\n修正をお願いします。", message_id="<kaku@x>"))
+    assert env.watcher.run_once() == 1
+    assert state_of(env)["open"][0]["recipients"] == [FUKUMOTO]
+    assert f"福本さんのWEBメール）: https://webmail.example/{uid}" in room_posts(env)[0]
+    env.model.checks["確約書の修正依頼"] = check(ANSWERED, "修正した確約書を送りました。")
+    env.server.put("福本", "sent", build(sender="jimu@rakutenken.co.jp", to="y.nakatani@jp-ts.jp", subject="Re: 確約書の修正依頼",
+                                        body="中谷様\n修正しました。", message_id="<kaku-re@x>", refs="<kaku@x>"),
+                   datetime(2026, 11, 19, 11, 0, tzinfo=JST))
+    env.watcher.run_once()
+    assert "への返信を確認しました（福本さん・" in room_posts(env)[-1] and state_of(env)["open"] == []
+
+
+def test_a_mail_to_nobody_in_particular_does_not_call_the_office(env, monkeypatch):
+    add_fukumoto(env, monkeypatch)
+    env.model.reads["棚卸のお願い"] = read(staff=[], addressee="お取引先様 各位")
+    env.cw.mail("y.nakatani@jp-ts.jp", "棚卸のお願い", "お取引先様 各位\nご回答ください。")
+    env.watcher.run_once()
+    assert state_of(env)["open"][0]["recipients"] == [MORI, FUJITA]
+    assert "森さん・藤田さんへ" in room_posts(env)[0] and "福本" not in room_posts(env)[0]
+
+
+def test_a_mail_passed_on_to_the_office_calls_the_office_from_then_on(env, monkeypatch):
+    add_fukumoto(env, monkeypatch)
+    incoming(env)
+    env.watcher.run_once()
+    sent_by_mori(env, "Fwd: 休業日のご確認", "jimu@rakutenken.co.jp", refs=REQUEST_ID, body="")
+    env.watcher.run_once()
+    assert state_of(env)["open"][0]["recipients"] == [MORI, FUKUMOTO]
+
+
 def test_a_mail_passed_on_inside_is_noted_and_the_new_person_is_told(env):
     env.config.data["mail_watch"]["colleagues"] = [{"name": "福本", "addresses": ["jimu@rakutenken.co.jp"]}]
     incoming(env)

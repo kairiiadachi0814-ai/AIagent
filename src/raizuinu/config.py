@@ -355,7 +355,8 @@ _DEFAULTS: dict[str, Any] = {
         "own_domains": [],
         # 読まずに外す差出人（広告・システムの自動通知）。ドメインか、アドレスそのもの
         "skip_senders": [],
-        # 当社の担当者（name＝宛名に書かれる苗字・account_id・addresses＝本人の送信アドレス）
+        # 当社の担当者（name＝宛名に書かれる苗字・account_id・addresses＝本人の送信アドレス）。
+        # only_named: true の人には、本人あてと分かるメールだけを知らせる（誰あてか分からないメールの「全員」に含めない）
         "staff": [],
         # 担当者以外で営業のメールを送る社員（name・addresses）。返信者の名前の表示にだけ使う
         "colleagues": [],

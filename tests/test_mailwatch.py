@@ -380,7 +380,9 @@ def test_the_room_is_not_a_question_room():
     config = Config.load()
     settings = config.mail_watch
     assert settings["room_id"] == ROOM and settings["room_id"] not in config.allowed_room_ids
-    assert [s["name"] for s in settings["staff"]] == ["森", "藤田"]
+    assert [s["name"] for s in settings["staff"]] == ["森", "藤田", "福本"]
+    # 福本さん（jimu@）には、本人あてと分かるメールだけを知らせる（指示 2026-12-17）
+    assert [s["name"] for s in settings["staff"] if s.get("only_named")] == ["福本"]
 
 
 # --- 当社の返信 ---

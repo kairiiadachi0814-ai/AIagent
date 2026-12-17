@@ -682,7 +682,7 @@ class MailWatcher:
             "source": mail.get("source", CHATWORK),
             "link_id": str(mail.get("link_id") or "") or self._find_notice(mail),
             "message_id": str(mail.get("message_id") or ""),
-            "recipients": [s["account_id"] for s in staff if not names or s["name"] in names],
+            "recipients": [s["account_id"] for s in (staff if names else self._everyone()) if not names or s["name"] in names],
             "received_at": received.isoformat(),
             "summary": str(found.get("summary") or "").strip(),
             "ask": str(found.get("ask") or "").strip(),
@@ -933,7 +933,7 @@ class MailWatcher:
         if item.get("staff"):
             via = f"（{item['via']}）" if item.get("via") and item["via"] != "宛名" else ""
             return "→ " + "・".join(f"{n}さん" for n in item["staff"]) + via
-        everyone = "・".join(f"{s['name']}さん" for s in self._staff())
+        everyone = "・".join(f"{s['name']}さん" for s in self._everyone())
         addressee = f"宛名が「{item['addressee']}」の" if item.get("addressee") else "宛名の記載が無い"
         return f"→ {addressee}ため、{everyone}へ"
 
@@ -1365,8 +1365,14 @@ class MailWatcher:
                     "name": str(raw["name"]),
                     "account_id": int(raw["account_id"]),
                     "addresses": [str(a).lower() for a in raw.get("addresses") or []],
+                    "only_named": bool(raw.get("only_named")),
                 })
         return staff
+
+    def _everyone(self) -> list[dict]:
+        """誰あてか分からないメールを知らせる相手（本人あてと分かるものだけを受ける人 only_named は除く）。"""
+        staff = self._staff()
+        return [s for s in staff if not s["only_named"]] or staff
 
     def _staff_name(self, address: str) -> str:
         """当社の送信者の呼び方。担当者（staff）と、名前だけ分かる社員（colleagues）から引く。"""
