@@ -580,6 +580,7 @@ def test_the_real_settings_name_only_variables_never_passwords():
     settings = Config.load().mail_watch
     assert [box["name"] for box in settings["mailboxes"]] == ["森", "藤田", "福本"]
     for box in settings["mailboxes"]:
-        assert set(box) <= {"name", "address", "host", "port", "password_env", "user", "sent_folder", "tls", "webmail_url"}
+        assert set(box) <= {"name", "address", "host", "port", "password_env", "user", "sent_folder", "tls", "webmail_url",
+                            "skip_folders"}
         assert box["password_env"].startswith("MAIL_PASSWORD_") and "password" not in box
         assert not (box.get("tls") or {}).get("pin_sha256")  # 証明書の検証を外す設定は、判断を得てから入れる

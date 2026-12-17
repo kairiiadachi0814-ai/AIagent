@@ -87,9 +87,13 @@ def parse_list_line(line: bytes | str) -> dict[str, Any] | None:
     return {"raw": raw, "name": decode_folder(raw), "flags": match.group("flags").split(), "sep": match.group("sep") or ""}
 
 
+def _parts(folder: dict) -> list[str]:
+    names = folder["name"].split(folder["sep"]) if folder["sep"] else [folder["name"]]
+    return [name.strip().lower() for name in names]
+
+
 def _leaf(folder: dict) -> str:
-    name = folder["name"].split(folder["sep"])[-1] if folder["sep"] else folder["name"]
-    return name.strip().lower()
+    return _parts(folder)[-1]
 
 
 def _flagged(folder: dict, *flags: str) -> bool:
@@ -117,14 +121,15 @@ def other_folders(folders: list[dict], configured_sent: str = "", skip: Any = ()
     """受信箱・送信済み以外で、届いたメールが振り分けられ得るフォルダ。
 
     メールソフトの振り分けで、届いたメールが受信箱から取引先別のフォルダへ移ることがある。
-    ごみ箱・迷惑メール・下書きなどと、開けない印（\\Noselect）のフォルダは除く。
+    ごみ箱・迷惑メール・下書きなどとその下のフォルダ（「INBOX.Trash.2025」。実例 2026-12-17）、
+    開けない印（\\Noselect）のフォルダは除く。
     """
     sent = {f["raw"] for f in sent_folders(folders, configured_sent)}
     skipped = set(SKIP_NAMES) | {str(name).strip().lower() for name in skip or ()}
     return [
         f for f in folders
         if f["raw"].upper() != "INBOX" and f["raw"] not in sent and not _flagged(f, "\\noselect", "\\drafts", "\\trash", "\\junk")
-        and _leaf(f) not in skipped and f["name"].strip().lower() not in skipped
+        and not skipped.intersection(_parts(f)) and f["name"].strip().lower() not in skipped
     ]
 
 

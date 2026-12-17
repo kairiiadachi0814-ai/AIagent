@@ -342,12 +342,13 @@
       "max_age_days": 7,
       "alert_after_failures": 3
     },
-    "_mailboxes_note": "name は持ち主の苗字（staff の name と同じなら、その受信箱に届いたメールの担当者になる）。user を書かなければ address でログインする。sent_folder を書かなければ送信済みフォルダを自動で探す。tls.pin_sha256 は、証明書を検証できないサーバーにつなぐときだけ書く（その指紋と一致するときだけつなぐ）。読むのは受信箱・送信済み（候補すべて）・振り分け先のフォルダ。読ませたくないフォルダは skip_folders に名前を書く",
+    "_mailboxes_note": "name は持ち主の苗字（staff の name と同じなら、その受信箱に届いたメールの担当者になる）。user を書かなければ address でログインする。sent_folder を書かなければ送信済みフォルダを自動で探す。tls.pin_sha256 は、証明書を検証できないサーバーにつなぐときだけ書く（その指紋と一致するときだけつなぐ）。読むのは受信箱・送信済み（候補すべて）・振り分け先のフォルダ。読ませたくないフォルダは skip_folders に名前を書く（福本さんの箱の「楽天メール」は、楽天市場の受注などの自動通知だけが日に数十通届くので読まない。2026-12-17）",
     "mailboxes": [
       { "name": "森", "address": "ymori@rakutenken.co.jp", "host": "sv1151.wpx.ne.jp", "port": 993, "password_env": "MAIL_PASSWORD_MORI",
         "webmail_url": "https://webmail.wpx.ne.jp/mail/inbox/{uid}?folder=INBOX&page=1&sort=DESC" },
       { "name": "藤田", "address": "fujita@rakutenken.jp", "host": "mail.rakutenken.jp", "port": 993, "password_env": "MAIL_PASSWORD_FUJITA" },
       { "name": "福本", "address": "jimu@rakutenken.co.jp", "host": "sv1151.wpx.ne.jp", "port": 993, "password_env": "MAIL_PASSWORD_FUKUMOTO",
+        "skip_folders": ["楽天メール"],
         "webmail_url": "https://webmail.wpx.ne.jp/mail/inbox/{uid}?folder=INBOX&page=1&sort=DESC" }
     ]
   },

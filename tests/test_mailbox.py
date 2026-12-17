@@ -184,7 +184,7 @@ def test_every_sent_folder_is_read_not_just_the_first_one_found():
 
 def test_folders_mail_gets_sorted_into_are_read_but_not_trash_or_drafts():
     names = ["INBOX", "INBOX.Sent", "INBOX.スーパーデリバリー", "INBOX.Trash", "INBOX.Junk", "INBOX.下書き",
-             "INBOX.autoreply", "INBOX.mailfilter", "INBOX.高島屋.泉北店"]
+             "INBOX.autoreply", "INBOX.mailfilter", "INBOX.Trash.2025", "INBOX.高島屋.泉北店"]
     assert decode_folder(encode_folder("INBOX.高島屋.泉北店")) == "INBOX.高島屋.泉北店"
     folders = [parse_list_line(f'(\\HasNoChildren) "." "{encode_folder(name)}"'.encode()) for name in names]
     folders.append(parse_list_line(b'(\\Noselect) "." "INBOX.parent"'))
