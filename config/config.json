@@ -301,7 +301,7 @@
     "notify_window": { "start": "08:30", "end": "19:30" },
     "_own_domains_note": "当社のドメイン。ここから送ったメールは通知せず、返信が済んだかの確認に使う",
     "own_domains": ["rakutenken.co.jp", "rakutenken.jp"],
-    "_skip_senders_note": "読まずに外す差出人（広告・メルマガ・システムの自動通知）。ドメインを書けば下位ドメインも含む。ここに無い差出人はモデルが種類を読み、取引先の担当者でなければ知らせない。増えたら1行足す",
+    "_skip_senders_note": "読まずに外す差出人（広告・メルマガ・システムの自動通知）。ドメインを書けば下位ドメインも含む。ここに無い差出人はモデルが種類を読み、取引先の担当者でなければ知らせない。fw.rakuten.ne.jp は楽天市場のお客様（取引先ではない。2026-12-17）。増えたら1行足す",
     "skip_senders": [
       "superdelivery.com",
       "raccoon.ne.jp",
@@ -311,7 +311,8 @@
       "canon-sas.co.jp",
       "jpts-unity.jp",
       "c-admin.jp",
-      "do-furusato.com"
+      "do-furusato.com",
+      "fw.rakuten.ne.jp"
     ],
     "_staff_note": "当社の担当者。name は宛名に書かれる苗字、addresses は本人が送信に使うアドレス（返信者の表示用）。宛名にどの担当者も無いメールは全員へ知らせる。担当者が増えたら1件足す。only_named が true の人（福本さん。指示 2026-12-17）には、宛名・メールの宛先・受信箱で本人あてと分かるメールと、本人へ転送されたメールだけを知らせ、「全員」には含めない",
     "staff": [
